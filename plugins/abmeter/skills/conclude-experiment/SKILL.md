@@ -1,77 +1,73 @@
 ---
 name: conclude-experiment
-description: "Analyze an ABMeter experiment's results, recommend a decision, and guide the user through concluding it on the website. Use when the user wants to stop an experiment or pick a winner."
+description: "Analyze an ABMeter experiment's results, recommend a decision, and open the Decision tab where the user concludes it on the website. Use when the user wants to stop an experiment or pick a winner."
 ---
 
 Replace `<experiment-slug>` below with the slug of the experiment the user named. If they named none, find it with `search_experiments` and ask which one.
 
 I want to conclude the experiment '<experiment-slug>'.
 
-## Your Workflow (State-Aware)
+ABMeter ends a running experiment in one step, on its Decision tab in the web UI: apply the winner, keep the original values, or reset to draft. Only the person can do it. You read the results, recommend, and open the Decision tab with your recommendation filled in.
 
-First, use `search_experiments` to find '<experiment-slug>' and check its current state. Note its `space_slug`: pass it as `space_slug` to every tool call below.
+## 1. Find the experiment
 
-### If RUNNING (most common path):
+Use `search_experiments` to find '<experiment-slug>'. Note its `state`, `space_slug`, audiences, `primary_metric_slug` and `guardrail_metric_slugs`, and pass `space_slug` to every tool call below.
 
-**1. Analyze effects FIRST -- before any destructive action**
-- Use `search_experiments` to get experiment details (hypothesis, primary metric, audiences, variants)
-- Use `evaluate_experiment_effects` with the primary metric (and guardrail metrics if set) to compute statistical results
-- Interpret results: p-values, confidence intervals, effect sizes, sample sizes
-- This analysis happens while the experiment is still live -- no user impact yet
+- `archived`: it is already concluded. Show its `decision_data` and stop.
+- `init`: it has not started. Suggest the `design-experiment` skill and stop.
+- `running`: go on.
 
-**2. Formulate a recommendation**
-Based on the statistical analysis, recommend one of:
-- **Apply Winner** (specific audience): statistically significant positive effect (p < 0.05, CI excludes 0, meaningful effect size)
-- **Keep Original Values**: control performs best or no significant difference -- results are conclusive but treatment didn't win
-- **Reset to Draft**: data quality issues (too few users, implementation bugs, no events tracked)
-- **Don't stop yet**: results are inconclusive and more data could help -- estimate how much longer based on current traffic rate
-Always explain the reasoning clearly.
+## 2. Read the results
 
-**3. Present recommendation to user BEFORE stopping**
-- The recommended decision with rationale
-- What will happen when that decision is applied (e.g., "Parameter `button_size` default will change from `medium` to `large` for all users")
-- Suggested decision notes text
-- **CRITICAL: Get user agreement before proceeding to destructive actions**
-- Stopping is destructive: it removes the experiment from assignment_config, reverting all users to control
+- Pick the attribution window before you look at any number, and use it for every metric: `7d` unless the outcome needs longer (for example, a purchase after a trial), and never longer than the experiment has run.
+- Say which direction is good for each metric before you read it: up for conversions, down for latency, churn or errors.
+- Check the split with `evaluate_exposure_stats`. Users per audience should match the configured percentages; a clear mismatch means the data is not valid.
+- Call `evaluate_experiment_effects` for the primary metric and each guardrail, with that window. If there is no primary metric, ask the person which metric answers the hypothesis, and say that it was picked after the data came in.
+- Read each treatment against control:
+  - The test is read once, at a length set before the start. Recommend keeping it running only to reach that length. If none was set, set one now with the sample-size calculator linked from `evaluate_experiment_effects`, and say that the data was already looked at.
+  - p < 0.05 and a 95% interval that excludes 0 are one condition. Compare the interval's lower end with the smallest lift worth shipping.
+  - No significant difference: say whether the interval is narrow around 0 (no effect worth shipping) or wide (the test cannot tell).
+  - With several treatments, compare each p-value with 0.05 divided by the number of treatments; the 95% interval does not reflect that stricter threshold.
+  - Guardrails: read the bad end of each interval. An interval entirely on the bad side rules out applying the winner, or makes it a trade-off you state.
+  - Under about 30 users per audience the numbers are rough.
 
-**4. Guide through UI actions (stop + decide)**
-All state changes go through the Web UI for safety and auditability:
-- Use `navigate_browser` with `resource_type: "experiment"` and `resource_slug: "<experiment-slug>"` to open the experiment page
-- Instruct user to click **"Stop"** button and confirm -- wait for their confirmation
-- After user confirms stop, use `search_experiments` to verify state is `stopped`
-- Navigate to the decision page with the recommendation pre-populated:
-  Use `navigate_browser` with `resource_type: "experiment_decision"`, `resource_slug: "<experiment-slug>"`, and `query_params` containing the recommendation as a JSON string.
-  Example query_params:
-  ```json
-  {"decision": "apply_winner", "winning_audience_slug": "<slug from audiences array>", "decision_notes": "<your statistical summary>"}
-  ```
-- The decision modal opens automatically with the recommendation pre-selected, winning variant chosen, and decision notes filled in
-- Tell the user: "The decision modal is open with my recommendation pre-selected. Review it and click **Confirm Decision**, or change the selection if you disagree."
+## 3. Recommend one option
 
-**5. Verify the outcome**
-- Use `search_experiments` to verify the experiment transitioned to `archived` state (or `init` if reset)
+- Apply winner (name the treatment audience): it beat control on the primary metric and the guardrails are acceptable.
+- Keep original values: control is as good or better, or the difference is too small to matter.
+- Reset to draft: the data is not valid (broken variant or tracking, split mismatch, wrong setup). Never because there are few users or the result is unwelcome.
+- Keep running: the planned length is not reached yet. Estimate how much longer from the current traffic.
 
-### If STOPPED (already stopped, need decision):
+## 4. Tell the person, in one message
 
-Skip the stopping steps. Go directly to:
-1. Analyze effects (same as above -- `evaluate_experiment_effects` works on stopped experiments too)
-2. Formulate recommendation
-3. Present recommendation
-4. Navigate to decision page with pre-populated recommendation using `navigate_browser` with `resource_type: "experiment_decision"` and `query_params` (use `winning_audience_slug` with a slug from the experiment's `audiences` array)
-5. User confirms or overrides in the pre-populated modal
-6. Verify outcome
+- How long it has run and the users per audience.
+- For the primary metric and each guardrail, with the window: lift, 95% interval and p-value per treatment.
+- What each option does to users, with the real values, e.g. "Apply winner: `button_color` changes from `gray` to `green` for every user."
+- Your recommendation and why.
 
-### If ARCHIVED (already concluded):
+## 5. Open the Decision tab
 
-Inform the user the experiment has already been concluded. Use `search_experiments` to show the existing `decision_data` summary.
+Unless you recommend keeping it running, call `navigate_browser` with `resource_type: "experiment_decision"`, `resource_slug: "<experiment-slug>"`, the `space_slug`, and `query_params` as a JSON string:
 
-### If INIT (not started yet):
+```json
+{"decision": "apply_winner", "winning_audience_slug": "<treatment audience>", "metric_slug": "<the primary metric>", "attribution_window": "<the window you used>", "explanation": "<two or three sentences on why this choice>"}
+```
 
-Inform the user the experiment hasn't been started yet. Suggest using the `design-experiment` skill if they need to launch it.
+- `decision` is `apply_winner`, `archive_without_change` (keep original values) or `reset`. Send `winning_audience_slug` only with `apply_winner`.
+- The page draws ABMeter's numbers for that metric and window, with your choice pre-selected and your explanation in it. So the explanation says why, in at most 600 characters; it need not repeat the numbers, which may move by the time the person reads it.
+- Tell the person to check the page and press the red button, or to pick another option. Nothing changes until they confirm.
+- The browser keeps your recommendation for an hour. Call `navigate_browser` again if they come back later.
+- If the browser is not linked, call `link_to_browser` and retry. If the person cannot link it, tell them to open the experiment in the ABMeter web UI and choose its Decision tab; the page then shows the numbers without your recommendation.
 
-## CRITICAL RULES
+## 6. Check the outcome
 
-- **Experiments MUST be stopped manually by the user through the Web UI.** You CANNOT and MUST NOT stop/transition experiments programmatically.
-- **Analysis before action**: Form your conclusion while the experiment is still running. The user should know what they're going to decide before touching anything destructive.
-- **DO NOT use curl, APIs, or any tools to change experiment state.** All state changes happen through user clicks in the Web UI.
-- Use simple language focused on helping the user make a well-informed decision.
+When the person says they are done, call `search_experiments`:
+
+- `archived`: report what changed. If they chose differently from your recommendation, say so plainly.
+- `init`: it was reset to draft.
+- `running`: nothing has changed yet; ask what they want to do.
+
+## Rules
+
+- You cannot conclude, start or reset an experiment: no tool does it, and you must not use the REST API or scripts for it. The person decides in the web UI.
+- Your recommendation changes nothing until the person confirms.

@@ -53,7 +53,7 @@ This is why user_id is fundamental - it's the link between "which variant did th
 
 - **Within a space**: Experiments are mutually exclusive - a user can ONLY be in ONE experiment at a time. This is automatic experiment isolation.
 - **Example**: If space has 60% allocated to experiments A and B, a new 20% experiment C will NOT interfere - users get assigned to either A, B, or C, never multiple
-- **Available capacity** (`allocation_available` from `search_spaces`) is the share of the space not held by a running or stopped experiment - these users are available for new experiments
+- **Available capacity** (`allocation_available` from `search_spaces`) is the share of the space not held by a running experiment - these users are available for new experiments
 - **Across spaces**: Experiments CAN interfere if they affect the same user behavior (e.g., both change pricing perception, both modify same funnel stage)
 - Only warn about interference when experiments in DIFFERENT spaces might affect the same behavioral outcomes
 

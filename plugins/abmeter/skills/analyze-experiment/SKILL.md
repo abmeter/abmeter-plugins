@@ -50,7 +50,7 @@ If we cannot answer reliably, what's missing?
 
 What should we do next?
 - Continue: Estimate how much longer based on current traffic rate
-- Conclude: Use the conclude-experiment skill to analyze results, stop the experiment, and guide the user through making a decision
+- Conclude: Use the conclude-experiment skill to recommend a decision and open the Decision tab, where the user concludes the experiment
 - Fix implementation: If no data is being collected
 
 Use simple language focused on answering: "Do we have our answer yet?"
